@@ -1,0 +1,11 @@
+# Only the served pages go to the public repository; everything else in this folder stays on the PC.
+/*
+!/.gitignore
+!/.nojekyll
+!/CNAME
+!/index.html
+!/privacy.html
+!/style.css
+!/site.js
+!/fonts/
+!/img/
