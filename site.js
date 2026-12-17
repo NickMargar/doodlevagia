@@ -27,15 +27,61 @@
 (function () {
   const motion = matchMedia('(prefers-reduced-motion: no-preference)');
   const hover = matchMedia('(hover: hover)');
-  document.querySelectorAll('.hero-owl, .who, .box-owl, .studio, .numbers').forEach(item => {
+  const owl = document.querySelector('.hero-owl');
+  let ready, onscreen, blinkTimer;
+  function scheduleBlink() {
+    clearTimeout(blinkTimer);
+    owl.classList.remove('blinking');
+    if (!ready || !onscreen || document.hidden || !motion.matches || owl.classList.contains('reacting')) return;
+    blinkTimer = setTimeout(() => {
+      owl.classList.add('blinking');
+      blinkTimer = setTimeout(scheduleBlink, 120);
+    }, 3000 + Math.random() * 4500);
+  }
+  if (owl) {
+    new IntersectionObserver(([entry]) => {
+      onscreen = entry.isIntersecting;
+      scheduleBlink();
+    }).observe(owl);
+    document.addEventListener('visibilitychange', scheduleBlink);
+    motion.addEventListener('change', scheduleBlink);
+    Promise.all([...owl.querySelectorAll('img')].map(img => img.decode())).then(() => {
+      ready = true;
+      scheduleBlink();
+    }).catch(() => {}); // Keep hello if any drawing is unavailable.
+  }
+
+  // Keep the generated total and the dialogue readable as whole phrases.
+  function letters(node, digits) {
+    if (!node) return;
+    const text = [...node.childNodes].find(n => n.nodeType === 3 && n.data.trim());
+    if (!text) return;
+    let i = 0;
+    text.replaceWith(...Array.from(text.data, char => {
+      if (digits && !/\d/.test(char)) return char;
+      const span = document.createElement('span');
+      span.textContent = char;
+      span.style.setProperty('--i', i++);
+      return span;
+    }));
+    node.style.setProperty('--length', i);
+  }
+  letters(document.querySelector('.views b'), true);
+  letters(document.querySelector('.who:last-child .bubble'));
+
+  document.querySelectorAll('.hero-owl, .who, .box-owl, .studio, .numbers, .sw').forEach(item => {
     function react() {
-      if (!motion.matches || item.classList.contains('reacting')) return;
+      if ((item === owl && !ready) || !motion.matches || item.classList.contains('reacting')) return;
       item.classList.add('reacting');
+      if (item === owl) scheduleBlink();
       const gestures = item.getAnimations({ subtree: true }).filter(a => a.animationName);
-      Promise.allSettled(gestures.map(a => a.finished)).then(() => item.classList.remove('reacting'));
+      Promise.allSettled(gestures.map(a => a.finished)).then(() => {
+        item.classList.remove('reacting');
+        if (item === owl) scheduleBlink();
+      });
     }
     item.addEventListener('pointerenter', event => {
-      if (hover.matches && event.pointerType !== 'touch') react();
+      if (!item.matches('.sw') && hover.matches && event.pointerType !== 'touch') react();
     });
     item.addEventListener('click', react);
   });
@@ -51,6 +97,9 @@
   const grid = document.querySelector('.shorts');
   const cards = [...grid.querySelectorAll('.short')];
   const button = document.querySelector('.shorts-next');
+  const back = document.querySelector('.shorts-prev');
+  cards.forEach((card, i) => card.classList.toggle('alt-tape', i % 2 === 1));
+  let moved = 0, queued = 0, touching = false;
   let active, pending, destination, timer;
 
   function position(story) {
@@ -156,7 +205,8 @@
       else if (visible(card)) open(story);
       else {
         // Reveal a sliver at the nearest edge without skipping the other visible stories.
-        slide(i > grid.scrollLeft / step ? i - count + 1 : i, story);
+        const index = cards.indexOf(card.parentElement);
+        slide(index > grid.scrollLeft / step ? index - count + 1 : index, story);
       }
     });
   });
@@ -170,11 +220,7 @@
 
   function update() {
     const index = Math.round(grid.scrollLeft / step);
-    const end = grid.scrollLeft >= last * step - 1;
-    if (button.classList.contains('rewind') !== end) {
-      button.classList.toggle('rewind', end);
-      button.setAttribute('aria-label', end ? 'Πάλι από την αρχή' : 'Επόμενο βίντεο');
-    }
+    back.inert = !last || moved + index <= 0;
     if (warmed === index) return;
     warmed = index;
     // Warm two more covers in either direction, using the existing local images.
@@ -189,16 +235,59 @@
 
   function measure() {
     if (!cards.length) return;
-    step = cards[0].getBoundingClientRect().width + parseFloat(getComputedStyle(grid).columnGap);
+    const width = cards[0].getBoundingClientRect().width + parseFloat(getComputedStyle(grid).columnGap);
+    if (step && step !== width) interrupt();
+    step = width;
     count = Number(getComputedStyle(grid).getPropertyValue('--count'));
     last = Math.max(0, cards.length - count);
     warmed = null;
-    button.hidden = !last;
+    button.hidden = back.hidden = !last;
+    previous = grid.scrollLeft;
     update();
   }
 
+  // Logical position = moved + local snap. Refill from the opposite end
+  // with offscreen stories only, keeping the same anchor under the eye.
+  function refill(direction = 0) {
+    const index = Math.round(grid.scrollLeft / step);
+    // Tiny sets have no room for a buffer on both sides.
+    if (!direction && last < 4) return index;
+    const middle = Math.floor(last / 2);
+    let shift = 0;
+    if (last && last - index < 2 && direction >= 0) {
+      shift = Math.min(index, Math.max(1, index - middle));
+    } else if (index < 2 && moved && direction <= 0) {
+      shift = -Math.min(moved, last - index, Math.max(1, middle - index));
+    }
+    if (!shift) return index;
+    for (let n = 0; n < Math.abs(shift); n++) {
+      if (shift > 0) {
+        const card = cards.shift();
+        grid.append(card);
+        cards.push(card);
+      } else {
+        const card = cards.pop();
+        grid.prepend(card);
+        cards.unshift(card);
+      }
+    }
+    moved += shift;
+    warmed = null;
+    grid.scrollTo({ left: (index - shift) * step, behavior: 'instant' });
+    previous = grid.scrollLeft;
+    update();
+    return index - shift;
+  }
+
   function settle() {
+    if (touching) return;
     destination = null;
+    refill();
+    if (queued) {
+      const delta = queued;
+      queued = 0;
+      return advance(delta);
+    }
     const story = pending;
     pending = null;
     if (story && visible(story.card)) open(story);
@@ -209,6 +298,10 @@
     clearTimeout(timer);
     pending = story;
     destination = Math.max(0, Math.min(index, last));
+    if (Math.abs(grid.scrollLeft - destination * step) < 1) {
+      grid.scrollTo({ left: destination * step, behavior: 'instant' });
+      return settle();
+    }
     grid.scrollTo({ left: destination * step, behavior: reduced.matches ? 'instant' : 'smooth' });
   }
 
@@ -229,20 +322,40 @@
     });
   }
 
-  button.addEventListener('click', () => {
-    const current = destination ?? Math.round(grid.scrollLeft / step);
+  function advance(delta) {
+    const direction = Math.sign(delta);
+    const current = destination ?? refill(direction);
+    const target = Math.max(-moved, current + delta);
+    // Rapid presses can outrun the available snaps. Carry remaining steps
+    // across the next refill instead of recycling a moving card.
+    queued = target - Math.min(last, Math.max(0, target));
     nextSwing = 0;
-    slide(current >= last ? 0 : current + 1);
-  });
+    slide(target);
+  }
+  button.addEventListener('click', () => advance(queued + 1));
+  back.addEventListener('click', () => advance(queued - 1));
   grid.addEventListener('scroll', () => {
+    if (grid.scrollLeft === previous) return; // our own anchor correction
     close(true);
     swing(Math.sign(grid.scrollLeft - previous));
     previous = grid.scrollLeft;
     update();
     clearTimeout(timer);
-    timer = setTimeout(settle, 100);
+    if (!('onscrollend' in grid)) timer = setTimeout(settle, 160);
   }, { passive: true });
-  grid.addEventListener('pointerdown', () => { pending = destination = null; });
+  grid.addEventListener('scrollend', () => {
+    if (destination == null || Math.abs(grid.scrollLeft - destination * step) < 1) settle();
+  });
+  function interrupt() {
+    pending = destination = null;
+    queued = 0;
+  }
+  grid.addEventListener('pointerdown', interrupt);
+  grid.addEventListener('wheel', interrupt, { passive: true });
+  grid.addEventListener('touchstart', () => { touching = true; }, { passive: true });
+  for (const type of ['touchend', 'touchcancel']) {
+    grid.addEventListener(type, () => { touching = false; }, { passive: true });
+  }
   grid.addEventListener('focusin', event => {
     if (event.target.matches('.vid:focus-visible') && !visible(event.target)) {
       slide(cards.indexOf(event.target.parentElement));
