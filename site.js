@@ -22,6 +22,25 @@
   show(root.getAttribute('data-theme') || 'lavender');
 })();
 
+// Let a tap finish the same gesture as a mouse visit. Scrolling past on touch
+// never starts it, and clicking during a greeting won't restart it halfway.
+(function () {
+  const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+  const hover = matchMedia('(hover: hover)');
+  document.querySelectorAll('.hero-owl, .who, .box-owl, .studio, .numbers').forEach(item => {
+    function react() {
+      if (!motion.matches || item.classList.contains('reacting')) return;
+      item.classList.add('reacting');
+      const gestures = item.getAnimations({ subtree: true }).filter(a => a.animationName);
+      Promise.allSettled(gestures.map(a => a.finished)).then(() => item.classList.remove('reacting'));
+    }
+    item.addEventListener('pointerenter', event => {
+      if (hover.matches && event.pointerType !== 'touch') react();
+    });
+    item.addEventListener('click', react);
+  });
+})();
+
 // Keep each story's links immediately after its trigger in the tab order.
 (function () {
   const template = document.querySelector('#platforms');
@@ -29,16 +48,21 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const header = document.querySelector('.top');
   const viewport = window.visualViewport;
-  let active;
+  const grid = document.querySelector('.shorts');
+  const cards = [...grid.querySelectorAll('.short')];
+  const button = document.querySelector('.shorts-next');
+  let active, pending, destination, timer;
 
   function position(story) {
     const { card, group, links } = story;
     const rect = card.getBoundingClientRect();
     const pill = card.querySelector('.pill').getBoundingClientRect();
-    const top = Math.max(header.getBoundingClientRect().bottom, viewport?.offsetTop || 0) + 10;
-    const bottom = (viewport ? viewport.offsetTop + viewport.height : innerHeight) - 12;
-    const left = (viewport?.offsetLeft || 0) + 10;
-    const right = left + (viewport?.width || document.documentElement.clientWidth) - 20;
+    const bounds = grid.getBoundingClientRect();
+    const top = Math.max(header.getBoundingClientRect().bottom, viewport?.offsetTop || 0, bounds.top) + 10;
+    const bottom = Math.min(viewport ? viewport.offsetTop + viewport.height : innerHeight, bounds.bottom) - 12;
+    const edge = viewport?.offsetLeft || 0;
+    const left = Math.max(edge + 10, bounds.left + 6);
+    const right = Math.min(edge + (viewport?.width || document.documentElement.clientWidth) - 10, bounds.right - 6);
     const narrow = links.length === 4 && rect.width < 200;
     group.classList.toggle('compact', narrow);
     const w = group.offsetWidth, h = group.offsetHeight;
@@ -129,49 +153,110 @@
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.button) return;
       event.preventDefault();
       if (active === story) close();
-      else open(story);
+      else if (visible(card)) open(story);
+      else {
+        // Reveal a sliver at the nearest edge without skipping the other visible stories.
+        slide(i > grid.scrollLeft / step ? i - count + 1 : i, story);
+      }
     });
   });
 
-  const grid = document.querySelector('.shorts');
-  const cards = [...grid.querySelectorAll('.short')];
-  const size = 6;
-  if (cards.length > size) {
-    const nav = document.querySelector('.shorts-nav');
-    const button = nav.querySelector('button');
-    const status = document.querySelector('.shorts-head [role="status"]');
-    const pages = [];
-    for (let i = 0; i < cards.length; i += size) {
-      const page = document.createElement('div');
-      page.className = 'grid shorts-page';
-      page.toggleAttribute('inert', i > 0);
-      page.append(...cards.slice(i, i + size));
-      grid.append(page);
-      pages.push(page);
-    }
-
-    let current = 0;
-    function update() {
-      nav.querySelector('span').textContent = (current + 1) + ' / ' + pages.length;
-      const next = pages[(current + 1) % pages.length];
-      next.querySelectorAll('img[loading="lazy"]').forEach(img => {
-        img.fetchPriority = 'low';
-        img.loading = 'eager';
-      });
-    }
-    button.addEventListener('click', () => {
-      close(true);
-      pages[current].setAttribute('inert', '');
-      current = (current + 1) % pages.length;
-      pages[current].removeAttribute('inert');
-      update();
-      status.textContent = 'Βίντεο, σελίδα ' + (current + 1) + ' από ' + pages.length;
-    });
-    update();
-    nav.hidden = false;
+  let step, count, last, warmed, previous = grid.scrollLeft;
+  function visible(card) {
+    const rect = card.getBoundingClientRect();
+    const bounds = grid.getBoundingClientRect();
+    return rect.left >= bounds.left + 9 && rect.right <= bounds.right - 9;
   }
 
+  function update() {
+    const index = Math.round(grid.scrollLeft / step);
+    const end = grid.scrollLeft >= last * step - 1;
+    if (button.classList.contains('rewind') !== end) {
+      button.classList.toggle('rewind', end);
+      button.setAttribute('aria-label', end ? 'Πάλι από την αρχή' : 'Επόμενο βίντεο');
+    }
+    if (warmed === index) return;
+    warmed = index;
+    // Warm two more covers in either direction, using the existing local images.
+    cards.slice(Math.max(0, index - 2), index + count + 2).forEach(item => {
+      const img = item.querySelector('img');
+      if (img?.loading === 'lazy') {
+        img.fetchPriority = 'low';
+        img.loading = 'eager';
+      }
+    });
+  }
+
+  function measure() {
+    if (!cards.length) return;
+    step = cards[0].getBoundingClientRect().width + parseFloat(getComputedStyle(grid).columnGap);
+    count = Number(getComputedStyle(grid).getPropertyValue('--count'));
+    last = Math.max(0, cards.length - count);
+    warmed = null;
+    button.hidden = !last;
+    update();
+  }
+
+  function settle() {
+    destination = null;
+    const story = pending;
+    pending = null;
+    if (story && visible(story.card)) open(story);
+  }
+
+  function slide(index, story = null) {
+    close(true);
+    clearTimeout(timer);
+    pending = story;
+    destination = Math.max(0, Math.min(index, last));
+    grid.scrollTo({ left: destination * step, behavior: reduced.matches ? 'instant' : 'smooth' });
+  }
+
+  // The bottom trails the moving tape, swings past centre and loses energy.
+  // Independent rotate leaves the resting tilt and hover lift intact.
+  let nextSwing = 0;
+  function swing(direction) {
+    if (reduced.matches || performance.now() < nextSwing) return;
+    nextSwing = performance.now() + 430;
+    const first = Math.max(0, Math.floor(grid.scrollLeft / step) - 1);
+    cards.slice(first, first + count + 3).forEach((item, i) => {
+      const pic = item.querySelector('.vid-pic');
+      const angle = -direction * (i % 2 ? 3.6 : 3.1);
+      pic.animate?.([0, 1, -.62, .32, -.12, 0].map((factor, j) => ({
+        rotate: angle * factor + 'deg', offset: [0, .17, .42, .65, .84, 1][j],
+        easing: j ? 'ease-in-out' : 'ease-out'
+      })), { duration: 640 + i % 3 * 32, delay: i * 15 });
+    });
+  }
+
+  button.addEventListener('click', () => {
+    const current = destination ?? Math.round(grid.scrollLeft / step);
+    nextSwing = 0;
+    slide(current >= last ? 0 : current + 1);
+  });
+  grid.addEventListener('scroll', () => {
+    close(true);
+    swing(Math.sign(grid.scrollLeft - previous));
+    previous = grid.scrollLeft;
+    update();
+    clearTimeout(timer);
+    timer = setTimeout(settle, 100);
+  }, { passive: true });
+  grid.addEventListener('pointerdown', () => { pending = destination = null; });
+  grid.addEventListener('focusin', event => {
+    if (event.target.matches('.vid:focus-visible') && !visible(event.target)) {
+      slide(cards.indexOf(event.target.parentElement));
+    }
+  });
+  grid.classList.add('ready');
+  measure();
+  new ResizeObserver(measure).observe(grid);
+  reduced.addEventListener('change', () => {
+    if (reduced.matches) grid.querySelectorAll('.vid-pic').forEach(pic => pic.getAnimations().forEach(a => a.cancel()));
+  });
+
   document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') pending = null;
     if (active && event.key === 'Escape') {
       const card = active.card;
       close();
@@ -179,9 +264,11 @@
     }
   });
   document.addEventListener('click', event => {
+    if (pending && !pending.card.contains(event.target)) pending = null;
     if (active && !active.card.parentElement.contains(event.target)) close();
   });
   document.addEventListener('focusin', event => {
+    if (pending && pending.card !== event.target) pending = null;
     if (active && !active.card.parentElement.contains(event.target)) close(true);
   });
   function reposition() {
