@@ -201,7 +201,19 @@ h1, h2, .bubble, .numbers > p:first-child { font-family: Mansalva, Commissioner,
 
 /* Shorts pinned with little pieces of tape */
 .grid { display: grid; gap: 38px 16px; }
+.shorts-head, .shorts-nav:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.shorts-nav { margin-block: -6px; color: var(--muted); font-weight: 650; font-variant-numeric: tabular-nums; }
+.shorts-nav .btn { width: 48px; padding: 0; border-radius: 50%; }
+.shorts-nav .btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 5px; }
+@media (max-width: 619px) {
+  .shorts-nav span { display: none; }
+  .shorts-head:has(.shorts-nav:not([hidden])) h2 { font-size: clamp(1.5rem, 7.6vw, 2rem); }
+}
 .shorts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 32px; }
+.shorts > .short:nth-child(n+7) { display: none; }
+/* Stack pages so the tallest one sets the height at every width. */
+.shorts-page { grid-area: 1/1/2/-1; grid-template-columns: inherit; gap: inherit; align-content: start; }
+.shorts-page[inert] { visibility: hidden; pointer-events: none; }
 .vid { display: grid; min-width: 0; gap: 12px; align-content: start; text-decoration: none; }
 .vid-pic { position: relative; display: block; }
 .vid-pic img { width: 100%; border: 2px solid var(--line); border-radius: 6px; }
@@ -282,8 +294,6 @@ h1, h2, .bubble, .numbers > p:first-child { font-family: Mansalva, Commissioner,
 .fine a, .doc a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent);
                   font-weight: 700; text-underline-offset: 3px; }
 .foot-links svg { width: 22px; height: 22px; }
-.game-link { text-align: center; padding-bottom: 4px; }
-.game-link a { display: inline-block; padding: 12px 10px; }   /* a finger-sized target for a small link */
 
 /* text pages (privacy) */
 .doc { max-width: 720px; padding-block: 30px; }

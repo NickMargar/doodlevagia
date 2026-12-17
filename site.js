@@ -133,6 +133,44 @@
     });
   });
 
+  const grid = document.querySelector('.shorts');
+  const cards = [...grid.querySelectorAll('.short')];
+  const size = 6;
+  if (cards.length > size) {
+    const nav = document.querySelector('.shorts-nav');
+    const button = nav.querySelector('button');
+    const status = document.querySelector('.shorts-head [role="status"]');
+    const pages = [];
+    for (let i = 0; i < cards.length; i += size) {
+      const page = document.createElement('div');
+      page.className = 'grid shorts-page';
+      page.toggleAttribute('inert', i > 0);
+      page.append(...cards.slice(i, i + size));
+      grid.append(page);
+      pages.push(page);
+    }
+
+    let current = 0;
+    function update() {
+      nav.querySelector('span').textContent = (current + 1) + ' / ' + pages.length;
+      const next = pages[(current + 1) % pages.length];
+      next.querySelectorAll('img[loading="lazy"]').forEach(img => {
+        img.fetchPriority = 'low';
+        img.loading = 'eager';
+      });
+    }
+    button.addEventListener('click', () => {
+      close(true);
+      pages[current].setAttribute('inert', '');
+      current = (current + 1) % pages.length;
+      pages[current].removeAttribute('inert');
+      update();
+      status.textContent = 'Βίντεο, σελίδα ' + (current + 1) + ' από ' + pages.length;
+    });
+    update();
+    nav.hidden = false;
+  }
+
   document.addEventListener('keydown', event => {
     if (active && event.key === 'Escape') {
       const card = active.card;
